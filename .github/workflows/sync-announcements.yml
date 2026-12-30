@@ -20,25 +20,28 @@ jobs:
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           CHANNEL_ID: "1584521976129658890"
         run: |
+          if [ -z "$DISCORD_BOT_TOKEN" ]; then
+            echo "ERROR: DISCORD_BOT_TOKEN secret is empty!"
+            exit 1
+          fi
+          curl -sS -w "\nHTTP_CODE:%{http_code}" \
+            -H "Authorization: Bot $DISCORD_BOT_TOKEN" \
+            -A "DiscordBot (https://github.com/Venitarani-24/onlineloader, 1.0)" \
+            "https://discord.com/api/v10/channels/${CHANNEL_ID}/messages?limit=5" > /tmp/discord_resp.txt
+          HTTP_CODE=$(tail -n1 /tmp/discord_resp.txt | sed 's/HTTP_CODE://')
+          sed -i '$d' /tmp/discord_resp.txt
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "Discord API returned HTTP $HTTP_CODE:"
+            cat /tmp/discord_resp.txt
+            exit 1
+          fi
           python3 - << 'EOF'
           import json
-          import os
           import re
-          import urllib.request
           from datetime import datetime
 
-          token = os.environ["DISCORD_BOT_TOKEN"].strip()
-          channel_id = os.environ["CHANNEL_ID"].strip()
-          url = f"https://discord.com/api/v10/channels/{channel_id}/messages?limit=5"
-          req = urllib.request.Request(
-              url,
-              headers={
-                  "Authorization": f"Bot {token}",
-                  "User-Agent": "EclypseCoreSync/1.0",
-              },
-          )
-          with urllib.request.urlopen(req, timeout=15) as resp:
-              raw = json.loads(resp.read().decode("utf-8"))
+          with open("/tmp/discord_resp.txt", "r", encoding="utf-8") as f:
+              raw = json.load(f)
 
           items = []
           for msg in raw:

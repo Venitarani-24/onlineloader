@@ -1,0 +1,86 @@
+name: Sync Discord Announcements
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fetch Discord announcements
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          CHANNEL_ID: "1584521976129658890"
+        run: |
+          python3 - << 'EOF'
+          import json
+          import os
+          import re
+          import urllib.request
+          from datetime import datetime
+
+          token = os.environ["DISCORD_BOT_TOKEN"].strip()
+          channel_id = os.environ["CHANNEL_ID"].strip()
+          url = f"https://discord.com/api/v10/channels/{channel_id}/messages?limit=5"
+          req = urllib.request.Request(
+              url,
+              headers={
+                  "Authorization": f"Bot {token}",
+                  "User-Agent": "EclypseCoreSync/1.0",
+              },
+          )
+          with urllib.request.urlopen(req, timeout=15) as resp:
+              raw = json.loads(resp.read().decode("utf-8"))
+
+          items = []
+          for msg in raw:
+              content = (msg.get("content") or "").strip()
+              if not content and msg.get("embeds"):
+                  emb = msg["embeds"][0]
+                  parts = [emb.get("title") or "", emb.get("description") or ""]
+                  content = "\n".join(p.strip() for p in parts if p and p.strip())
+              if not content:
+                  continue
+
+              content = re.sub(r"<a?:[A-Za-z0-9_]+:\d+>", "", content)
+              content = content.replace("||", "")
+              content = re.sub(r"@(everyone|here)", "", content).strip()
+              if not content:
+                  continue
+
+              lines = [re.sub(r"^#+\s*", "", ln.strip()) for ln in content.splitlines()]
+              lines = [ln for ln in lines if ln]
+              if not lines:
+                  continue
+
+              title = lines[0][:48]
+              body = " ".join(lines[1:]) if len(lines) > 1 else lines[0]
+              body = body[:220]
+              ts = msg.get("timestamp", "")
+              time_str = ts[:10] if len(ts) >= 10 else datetime.utcnow().strftime("%Y-%m-%d")
+              items.append({"title": title, "body": body, "time": time_str})
+
+          with open("announcements.json", "w", encoding="utf-8") as f:
+              json.dump(items, f, indent=2, ensure_ascii=False)
+          print(f"Synced {len(items)} announcement(s)")
+          EOF
+
+      - name: Commit and push if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add announcements.json
+          if git diff --cached --quiet; then
+            echo "No changes to announcements.json"
+          else
+            git commit -m "chore: sync Discord announcements"
+            git push
+          fi
